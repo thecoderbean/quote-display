@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>ESP32 Quote Display</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+  :root {
+    --bg1:#0f0c29; --bg2:#302b63; --bg3:#24243e;
+    --panel:rgba(255,255,255,0.06);
+    --panel2:rgba(0,0,0,0.35);
+    --text:#fff; --muted:#aaa; --border:rgba(255,255,255,0.12);
+    --accent:#7f5af0; --accent2:#a78bfa;
+    --green:#2ecc71; --red:#e74c3c; --blue:#4fc3f7; --orange:#f39c12;
+  }
+  [data-theme="light"] {
+    --bg1:#f3f4f6; --bg2:#e5e7eb; --bg3:#d1d5db;
+    --panel:rgba(0,0,0,0.05);
+    --panel2:rgba(255,255,255,0.82);
+    --text:#111; --muted:#555; --border:rgba(0,0,0,0.12);
+  }
+  *, *::before, *::after { margin:0; padding:0; box-sizing:border-box; }
+  html { -webkit-text-size-adjust:100%; }
+  body {
+    font-family:'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    background: linear-gradient(135deg,var(--bg1),var(--bg2),var(--bg3));
+    min-height:100dvh;
+    padding:clamp(10px, 2.5vw, 24px);
+    color:var(--text);
+    transition: background .4s ease;
+    overflow-x:hidden;
+  }
+  .dashboard {
+    width:100%;
+    max-width:1300px;
+    margin:0 auto;
+    background:var(--panel);
+    backdrop-filter:blur(20px);
+    -webkit-backdrop-filter:blur(20px);
+    border-radius:clamp(18px, 3vw, 28px);
+    padding:clamp(14px, 3vw, 32px);
+    box-shadow:0 25px 60px rgba(0,0,0,0.5);
+    border:1px solid var(--border);
+  }
+  .header {
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    flex-wrap:wrap;
+    gap:12px;
+    margin-bottom:20px;
+  }
+  .header-left { display:flex; align-items:center; gap:12px; min-width:0; }
+  .header-left i { font-size:clamp(24px, 4vw, 32px); color:var(--accent); flex-shrink:0; }
+  .header-left h1 {
+    font-size:clamp(1.2rem, 3.2vw, 1.75rem);
+    font-weight:700;
+    background:linear-gradient(135deg,var(--accent2),var(--accent));
+    -webkit-background-clip:text; -webkit-text-fill-color:transparent;
+    line-height:1.15;
+  }
+  .header-right { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .status-badge {
+    display:inline-flex; align-items:center; gap:8px;
+    background:var(--panel); padding:7px 13px; border-radius:999px;
+    color:var(--muted); font-size:clamp(12px, 2.8vw, 14px);
+    border:1px solid var(--border);
+    white-space:nowrap;
+  }
+  .status-dot { width:10px; height:10px; border-radius:50%; background:var(--red); transition:.3s; flex-shrink:0; }
+  .status-dot.connected { background:var(--green); box-shadow:0 0 12px var(--green); }
+  .status-dot.wifi { background:var(--blue); box-shadow:0 0 12px var(--blue); }
+  .icon-btn {
+    background:var(--panel); border:1px solid var(--border);
+    color:var(--text); width:42px; height:42px; border-radius:50%;
+    cursor:pointer; transition:.2s; font-size:16px;
+    display:inline-flex; align-items:center; justify-content:center;
+    flex-shrink:0;
+  }
+  .icon-btn:hover { background:rgba(127,90,240,0.3); border-color:var(--accent); }
+
+  .grid {
+    display:grid;
+    grid-template-columns:minmax(280px, 440px) minmax(0, 1fr);
+    gap:18px;
+    margin-bottom:18px;
+    align-items:stretch;
+  }
+  @media (max-width:960px){ .grid{ grid-template-columns:1fr; } }
+
+  .oled-card {
+    background:var(--panel2); border-radius:20px; padding:clamp(14px, 3vw, 22px);
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px;
+    border:1px solid var(--border);
+    min-width:0;
+  }
+  .oled-card h3, .stats-card h3, .chart-card h3, .composer h3 {
+    font-size:clamp(12px, 2.5vw, 14px);
+    color:var(--muted); font-weight:600; letter-spacing:1px; text-transform:uppercase;
+  }
+  .oled-frame {
+    width:100%;
+    max-width:396px;
+    background:#000; border:5px solid #1a1a1a; border-radius:10px;
+    box-shadow: 0 0 30px rgba(79,195,247,0.22), inset 0 0 12px rgba(0,0,0,0.95);
+    padding:4px;
+  }
+  #oledCanvas {
+    display:block;
+    width:100%;
+    aspect-ratio: 2 / 1;
+    height:auto;
+    image-rendering:pixelated; image-rendering:crisp-edges; background:#000;
+  }
+  .oled-meta {
+    font-size:11px; color:var(--muted); font-family:'Courier New',monospace;
+    letter-spacing:0.5px; text-align:center;
+  }
+
+  .stats-card {
+    background:var(--panel2); border-radius:20px; padding:clamp(14px, 3vw, 20px);
+    border:1px solid var(--border); min-width:0;
+  }
+  .stats-card h3 { margin-bottom:14px; }
+  .stat-grid {
+    display:grid;
+    grid-template-columns:repeat(auto-fit, minmax(140px, 1fr));
+    gap:12px;
+  }
+  .stat {
+    background:rgba(127,90,240,0.08); border-radius:14px; padding:12px 14px;
+    border-left:3px solid var(--accent); min-width:0;
+  }
+  .stat .label { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:0.8px; margin-bottom:5px; }
+  .stat .value {
+    font-size:clamp(15px, 3.6vw, 20px); font-weight:700;
+    overflow-wrap:anywhere;
+  }
+  .stat .value.green { color:var(--green); }
+  .stat .value.red { color:var(--red); }
+  .stat .value.blue { color:var(--blue); }
+  .stat .value.orange { color:var(--orange); }
+
+  .chart-card {
+    background:var(--panel2); border-radius:20px; padding:clamp(14px, 3vw, 20px);
+    border:1px solid var(--border); margin-bottom:18px; min-width:0;
+  }
+  .chart-card h3 { margin-bottom:12px; }
+  .chart-wrap { position:relative; height:clamp(170px, 28vh, 230px); width:100%; }
+
+  .two-col { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:18px; margin-bottom:18px; }
+  @media (max-width:900px){ .two-col{ grid-template-columns:1fr; } }
+
+  .list-card {
+    background:var(--panel2); border-radius:20px; padding:clamp(14px, 3vw, 20px);
+    border:1px solid var(--border); min-width:0;
+  }
+  .list-card h3 {
+    font-size:clamp(12px, 2.5vw, 14px); color:var(--muted); font-weight:600;
+    letter-spacing:1px; text-transform:uppercase; margin-bottom:12px;
+    display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;
+  }
+  .search, .input-field {
+    background:var(--panel); border:1px solid var(--border);
+    border-radius:10px; padding:10px 14px; color:var(--text);
+    font-size:14px; outline:none; min-height:42px;
+  }
+  .search:focus, .input-field:focus { border-color:var(--accent); }
+  .list-card .search { width:min(180px, 100%); padding:8px 12px; font-size:13px; min-height:38px; }
+  .list {
+    display:flex; flex-direction:column; gap:8px;
+    max-height:260px; overflow-y:auto; padding-right:4px;
+    -webkit-overflow-scrolling:touch;
+  }
+  .list-item {
+    background:rgba(127,90,240,0.06); border-radius:12px;
+    padding:10px 36px 10px 12px; border-left:3px solid var(--accent);
+    font-size:13px; line-height:1.45; cursor:pointer; transition:.2s;
+    position:relative; overflow-wrap:anywhere;
+  }
+  .list-item:hover { background:rgba(127,90,240,0.18); }
+  .list-item .meta {
+    display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap;
+    font-size:10px; color:var(--muted); margin-top:4px;
+    font-family:'Courier New', monospace;
+  }
+  .list-item .fav-btn {
+    position:absolute; right:6px; top:6px;
+    background:none; border:none; color:var(--muted);
+    cursor:pointer; font-size:15px; opacity:0.7; transition:.2s;
+    width:28px; height:28px; display:inline-flex; align-items:center; justify-content:center;
+  }
+  .list-item .fav-btn:hover, .list-item .fav-btn.active { opacity:1; color:#f39c12; }
+  .empty { text-align:center; color:var(--muted); font-size:13px; padding:20px 0; }
+
+  .composer {
+    background:var(--panel2); border-radius:20px; padding:clamp(14px, 3vw, 20px);
+    border:1px solid var(--border); margin-bottom:18px; min-width:0;
+  }
+  .composer h3 { margin-bottom:12px; }
+  textarea {
+    width:100%; min-height:96px; background:var(--panel);
+    border:1px solid var(--border); border-radius:12px; padding:14px;
+    color:var(--text); font-size:15px; font-family:inherit;
+    resize:vertical; outline:none;
+  }
+  textarea:focus { border-color:var(--accent); }
+  .composer-actions {
+    display:flex; gap:10px; margin-top:12px; flex-wrap:wrap; align-items:center;
+  }
+  .btn {
+    background:var(--panel); border:1px solid var(--border);
+    padding:11px 16px; border-radius:14px; color:var(--text);
+    font-size:14px; font-weight:600; cursor:pointer; min-height:44px;
+    transition:.2s; display:inline-flex; align-items:center; justify-content:center; gap:8px;
+  }
+  .btn:hover { background:rgba(127,90,240,0.3); border-color:var(--accent); }
+  .btn.primary { background:rgba(127,90,240,0.4); border-color:var(--accent); }
+  .btn.green { border-color:var(--green); }
+  .btn.green:hover { background:rgba(46,204,113,0.3); }
+  .btn.blue { border-color:var(--blue); }
+  .btn.blue:hover { background:rgba(52,152,219,0.3); }
+  .btn.active { background:rgba(79,195,247,0.35); border-color:var(--blue); box-shadow:0 0 14px rgba(79,195,247,0.3); }
+
+  select.btn {
+    appearance:none; -webkit-appearance:none;
+    padding-right:34px;
+    background-image: linear-gradient(45deg, transparent 50%, var(--text) 50%), linear-gradient(135deg, var(--text) 50%, transparent 50%);
+    background-position: calc(100% - 18px) calc(50% - 2px), calc(100% - 13px) calc(50% - 2px);
+    background-size: 5px 5px, 5px 5px;
+    background-repeat: no-repeat;
+  }
+  select.btn option { background:#1e1b3a; color:#fff; }
+
+  .controls-row > *, .wifi-row > * { flex: 1 1 180px; }
+  .controls-row .btn, .wifi-row .btn { flex: 0 1 auto; }
+
+  #toastContainer {
+    position:fixed; top:16px; right:16px; left:16px; z-index:9999;
+    display:flex; flex-direction:column; align-items:flex-end; gap:10px;
+    pointer-events:none;
+  }
+  .toast {
+    pointer-events:auto;
+    background:var(--panel2); border:1px solid var(--accent);
+    border-left:4px solid var(--accent); border-radius:12px;
+    padding:12px 16px; color:var(--text); font-size:13px;
+    box-shadow:0 8px 24px rgba(0,0,0,0.4);
+    animation: slideIn .3s ease, fadeOut .3s ease 2.7s forwards;
+    width:min(340px, 100%);
+  }
+  .toast.error { border-color:var(--red); border-left-color:var(--red); }
+  .toast.success { border-color:var(--green); border-left-color:var(--green); }
+  @keyframes slideIn { from { transform:translateY(-12px); opacity:0; } to { transform:translateY(0); opacity:1; } }
+  @keyframes fadeOut { to { opacity:0; transform:translateY(-12px); } }
+
+  .footer { text-align:center; color:var(--muted); font-size:12px; margin-top:16px; line-height:1.5; }
+
+  @media (max-width:600px){
+    .header-right { width:100%; justify-content:space-between; }
+    .status-badge { flex:1 1 auto; justify-content:center; }
+    .composer-actions .btn, .composer-actions .input-field, .composer-actions select.btn {
+      width:100%; flex:1 1 100%;
+    }
+    .composer-actions #clearHistoryBtn { margin-left:0 !important; }
+    .list-card .search { width:100%; }
+  }
+</style>
+</head>
+<body>
+
+<div id="toastContainer"></div>
+
+<div class="dashboard">
+  <div class="header">
+    <div class="header-left">
+      <i class="fas fa-quote-right"></i>
+      <h1>ESP32 Quote Display</h1>
+    </div>
+    <div class="header-right">
+      <div class="status-badge">
+        <span class="status-dot" id="espDot"></span>
+        <span id="espText">ESP32 Offline</span>
+      </div>
+      <div class="status-badge">
+        <span class="status-dot" id="wifiDot"></span>
+        <span id="wifiText">Wi-Fi Offline</span>
+      </div>
+      <button class="icon-btn" id="themeBtn" title="Toggle Theme" aria-label="Toggle Theme"><i class="fas fa-moon"></i></button>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="oled-card">
+      <h3><i class="fas fa-tv"></i> Strict 1:1 OLED Mirror</h3>
+      <div class="oled-frame">
+        <canvas id="oledCanvas" width="128" height="64"></canvas>
+      </div>
+      <div class="oled-meta">128 × 64 px · responsive zoom · exact SH1106 framebuffer</div>
+    </div>
+
+    <div class="stats-card">
+      <h3><i class="fas fa-microchip"></i> ESP32 Network &amp; Power</h3>
+      <div class="stat-grid">
+        <div class="stat"><div class="label">SSID</div><div class="value blue" id="statSsid">—</div></div>
+        <div class="stat"><div class="label">IP Address</div><div class="value blue" id="statIp">—</div></div>
+        <div class="stat"><div class="label">Wi-Fi Signal</div><div class="value green" id="statRssi">— dBm</div></div>
+        <div class="stat"><div class="label">Connection</div><div class="value" id="statConn">—</div></div>
+        <div class="stat"><div class="label">Input Voltage</div><div class="value orange" id="statVolt">— V</div></div>
+        <div class="stat"><div class="label">Input Current</div><div class="value orange" id="statCurr">— mA</div></div>
+        <div class="stat"><div class="label">Uptime</div><div class="value blue" id="statUptime">— s</div></div>
+        <div class="stat"><div class="label">Buttons pressed</div><div class="value green" id="btnCount">0</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="chart-card">
+    <h3><i class="fas fa-chart-line"></i> Live Telemetry (last 60 samples)</h3>
+    <div class="chart-wrap"><canvas id="telemetryChart"></canvas></div>
+  </div>
+
+  <div class="two-col">
+    <div class="list-card">
+      <h3>
+        <span><i class="fas fa-history"></i> Quote History</span>
+        <input class="search" id="searchHistory" placeholder="Search...">
+      </h3>
+      <div class="list" id="historyList"></div>
+    </div>
+
+    <div class="list-card">
+      <h3>
+        <span><i class="fas fa-star"></i> Favorites</span>
+        <span style="font-size:11px;color:var(--muted);">tap to push</span>
+      </h3>
+      <div class="list" id="favoritesList"></div>
+    </div>
+  </div>
+
+  <div class="composer">
+    <h3><i class="fas fa-sliders-h"></i> Face Selector, Clock Mode, Blue LED &amp; Wi-Fi Provisioning</h3>
+    <div class="composer-actions controls-row" style="margin-top:0; margin-bottom:14px;">
+      <select id="faceSelect" class="btn">
+        <option value="neutral">neutral</option>
+        <option value="happy">happy</option>
+        <option value="sad">sad</option>
+        <option value="angry">angry</option>
+        <option value="surprised">surprised</option>
+        <option value="curious">curious</option>
+        <option value="shocked">shocked</option>
+        <option value="sleepy">sleepy</option>
+        <option value="love">love</option>
+        <option value="wink">wink</option>
+        <option value="giggle">giggle</option>
+        <option value="focused">focused</option>
+        <option value="smug">smug</option>
+        <option value="dizzy">dizzy</option>
+        <option value="excited">excited</option>
+        <option value="skeptical">skeptical</option>
+      </select>
+      <button class="btn primary" onclick="pushFace()"><i class="fas fa-smile"></i> Show Face</button>
+      <button class="btn blue" id="clockModeBtn" onclick="toggleClockMode()"><i class="fas fa-clock"></i> Clock Mode: OFF</button>
+      <button class="btn blue" id="blueLedBtn" onclick="toggleBlueLed()"><i class="fas fa-lightbulb"></i> Blue LED: OFF</button>
+    </div>
+    <div class="composer-actions wifi-row" style="margin-top:0;">
+      <input id="wifiSsid" class="input-field" placeholder="New Wi-Fi SSID">
+      <input id="wifiPass" class="input-field" type="password" placeholder="New Wi-Fi Password">
+      <button class="btn green" onclick="pushWifi()"><i class="fas fa-wifi"></i> Save &amp; Switch Wi-Fi</button>
+    </div>
+  </div>
+
+  <div class="composer">
+    <h3><i class="fas fa-pen"></i> Enter Custom Quotes (one per line)</h3>
+    <textarea id="customQuotes" placeholder="Type your quotes here, one per line..."></textarea>
+    <div class="composer-actions">
+      <button class="btn primary" onclick="saveQuotes()"><i class="fas fa-save"></i> Save Quotes</button>
+      <button class="btn green" onclick="pushRandom()"><i class="fas fa-paper-plane"></i> Push Random</button>
+      <button class="btn blue" onclick="requestStatus()"><i class="fas fa-sync"></i> Refresh</button>
+      <button class="btn" id="clearHistoryBtn" onclick="clearHistory()" style="margin-left:auto;"><i class="fas fa-trash"></i> Clear History</button>
+    </div>
+  </div>
+
+  <div class="footer">Short press = quote / face • Long press ≥1s = Wi-Fi status • Overflowing quotes scroll up automatically</div>
+</div>
+
+<script>
+  const themeBtn = document.getElementById('themeBtn');
+  const savedTheme = localStorage.getItem('theme') || 'dark';
+  document.documentElement.setAttribute('data-theme', savedTheme);
+  themeBtn.innerHTML = savedTheme === 'dark' ? '<i class="fas fa-moon"></i>' : '<i class="fas fa-sun"></i>';
+
+  themeBtn.onclick = () => {
+    const cur = document.documentElement.getAttribute('data-theme');
+    const next = cur === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    localStorage.setItem('theme', next);
+    themeBtn.innerHTML = next === 'dark' ? '<i class="fas fa-moon"></i>' : '<i class="fas fa-sun"></i>';
+  };
+
+  function toast(msg, level = 'info') {
+    const t = document.createElement('div');
+    t.className = 'toast' + (level === 'error' ? ' error' : level === 'success' ? ' success' : '');
+    t.textContent = msg;
+    document.getElementById('toastContainer').appendChild(t);
+    setTimeout(() => t.remove(), 3000);
+  }
+
+  let ws;
+  let currentHistory = [];
+  let currentFavorites = [];
+  let currentFilter = '';
+  let clockModeOn = false;
+  let blueLedOn = false;
+
+  const espDot = document.getElementById('espDot');
+  const espText = document.getElementById('espText');
+  const wifiDot = document.getElementById('wifiDot');
+  const wifiText = document.getElementById('wifiText');
+  const btnCount = document.getElementById('btnCount');
+  const faceSelect = document.getElementById('faceSelect');
+  const clockModeBtn = document.getElementById('clockModeBtn');
+  const blueLedBtn = document.getElementById('blueLedBtn');
+
+  const canvas = document.getElementById('oledCanvas');
+  const ctx = canvas.getContext('2d');
+
+  function hexToBytes(hex) {
+    const out = new Uint8Array(hex.length / 2);
+    for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.substr(i * 2, 2), 16);
+    return out;
+  }
+
+  function renderFramebuffer(w, h, hex) {
+    if (w !== 128 || h !== 64) return;
+    const bytes = hexToBytes(hex);
+    if (bytes.length !== 1024) return;
+    const img = ctx.createImageData(128, 64);
+    const data = img.data;
+    for (let i = 0; i < 128 * 64; i++) {
+      data[i * 4 + 3] = 255;
+    }
+    const R = 0x4f, G = 0xc3, B = 0xf7;
+    for (let page = 0; page < 8; page++) {
+      for (let col = 0; col < 128; col++) {
+        const byte = bytes[page * 128 + col];
+        if (byte === 0) continue;
+        for (let bit = 0; bit < 8; bit++) {
+          if (byte & (1 << bit)) {
+            const idx = ((page * 8 + bit) * 128 + col) * 4;
+            data[idx + 0] = R; data[idx + 1] = G; data[idx + 2] = B;
+          }
+        }
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  const chart = new Chart(document.getElementById('telemetryChart'), {
+    type: 'line',
+    data: {
+      labels: [],
+      datasets: [
+        { label:'RSSI (dBm)', data:[], borderColor:'#2ecc71', backgroundColor:'rgba(46,204,113,0.1)', borderWidth:2, tension:0.3, fill:true, yAxisID:'y' },
+        { label:'Voltage (V)', data:[], borderColor:'#f39c12', backgroundColor:'rgba(243,156,18,0.1)', borderWidth:2, tension:0.3, fill:true, yAxisID:'y1' },
+        { label:'Current (mA)', data:[], borderColor:'#4fc3f7', backgroundColor:'rgba(79,195,247,0.1)', borderWidth:2, tension:0.3, fill:true, yAxisID:'y1' }
+      ]
+    },
+    options: {
+      responsive:true, maintainAspectRatio:false,
+      plugins:{ legend:{ labels:{ color:'#aaa', font:{size:11}, boxWidth:14 } } },
+      scales: {
+        x: { ticks:{ color:'#888', font:{size:10}, maxTicksLimit:8 }, grid:{ color:'rgba(255,255,255,0.05)' } },
+        y: { position:'left', ticks:{ color:'#2ecc71', font:{size:10} }, grid:{ color:'rgba(255,255,255,0.05)' } },
+        y1:{ position:'right', ticks:{ color:'#f39c12', font:{size:10} }, grid:{ display:false } }
+      }
+    }
+  });
+
+  function updateChart(samples) {
+    chart.data.labels = samples.map(s => s.t);
+    chart.data.datasets[0].data = samples.map(s => s.rssi);
+    chart.data.datasets[1].data = samples.map(s => s.voltage);
+    chart.data.datasets[2].data = samples.map(s => s.current);
+    chart.update('none');
+  }
+
+  function renderHistory() {
+    const list = document.getElementById('historyList');
+    const filtered = currentHistory.filter(h =>
+      h.quote.toLowerCase().includes(currentFilter.toLowerCase())
+    );
+    if (!filtered.length) {
+      list.innerHTML = '<div class="empty">No history yet</div>';
+      return;
+    }
+    list.innerHTML = filtered.map(h => `
+      <div class="list-item" onclick="pushQuote(${JSON.stringify(h.quote)})">
+        <button class="fav-btn ${currentFavorites.includes(h.quote) ? 'active' : ''}"
+                onclick="event.stopPropagation(); toggleFav(${JSON.stringify(h.quote)})" aria-label="Favorite">
+          <i class="fas fa-star"></i>
+        </button>
+        ${escapeHtml(h.quote)}
+        <div class="meta">
+          <span>${escapeHtml(h.source || '')}</span>
+          <span>${escapeHtml(h.ts || '')}</span>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  function renderFavorites() {
+    const list = document.getElementById('favoritesList');
+    if (!currentFavorites.length) {
+      list.innerHTML = '<div class="empty">No favorites yet — star a quote!</div>';
+      return;
+    }
+    list.innerHTML = currentFavorites.map(q => `
+      <div class="list-item" onclick="pushQuote(${JSON.stringify(q)})">
+        <button class="fav-btn active" onclick="event.stopPropagation(); toggleFav(${JSON.stringify(q)})" aria-label="Remove favorite">
+          <i class="fas fa-star"></i>
+        </button>
+        ${escapeHtml(q)}
+      </div>
+    `).join('');
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+
+  document.getElementById('searchHistory').addEventListener('input', e => {
+    currentFilter = e.target.value;
+    renderHistory();
+  });
+
+  function updateClockButton() {
+    clockModeBtn.innerHTML = `<i class="fas fa-clock"></i> Clock Mode: ${clockModeOn ? 'ON' : 'OFF'}`;
+    clockModeBtn.className = 'btn blue' + (clockModeOn ? ' active' : '');
+  }
+
+  function updateBlueLedButton() {
+    blueLedBtn.innerHTML = `<i class="fas fa-lightbulb"></i> Blue LED: ${blueLedOn ? 'ON' : 'OFF'}`;
+    blueLedBtn.className = 'btn blue' + (blueLedOn ? ' active' : '');
+  }
+
+  function pushFace() {
+    const emo = faceSelect.value;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type:'push_emotion', data:emo }));
+    }
+  }
+
+  function toggleClockMode() {
+    clockModeOn = !clockModeOn;
+    updateClockButton();
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type:'set_mode', data: clockModeOn ? 'clock' : 'auto' }));
+    }
+  }
+
+  function toggleBlueLed() {
+    blueLedOn = !blueLedOn;
+    updateBlueLedButton();
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type:'set_led', data: blueLedOn }));
+    }
+  }
+
+  function pushWifi() {
+    const ssid = document.getElementById('wifiSsid').value.trim();
+    const password = document.getElementById('wifiPass').value;
+    if (!ssid) { toast('Enter a Wi-Fi SSID', 'error'); return; }
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type:'set_wifi', ssid, password }));
+    }
+  }
+
+  function toggleFav(q) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type:'toggle_favorite', data:q }));
+    }
+  }
+
+  function pushQuote(q) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type:'push_quote', data:q }));
+    }
+  }
+
+  function clearHistory() {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type:'clear_history' }));
+      toast('History cleared');
+    }
+  }
+
+  function requestStatus() {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type:'get_status' }));
+    }
+  }
+
+  function saveQuotes() {
+    const quotes = document.getElementById('customQuotes').value
+      .split('\n').map(q => q.trim()).filter(Boolean);
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type:'set_quotes', quotes }));
+      toast(`Saved ${quotes.length} custom quotes`, 'success');
+    }
+  }
+
+  function pushRandom() {
+    const quotes = document.getElementById('customQuotes').value
+      .split('\n').map(q => q.trim()).filter(Boolean);
+    if (!quotes.length) { toast('Add at least one quote first!', 'error'); return; }
+    const pick = quotes[Math.floor(Math.random() * quotes.length)];
+    pushQuote(pick);
+  }
+
+  function connectWebSocket() {
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    ws = new WebSocket(`${proto}//${location.host}/ws`);
+    ws.onopen = () => requestStatus();
+    ws.onclose = () => {
+      espDot.className = 'status-dot';
+      espText.textContent = 'ESP32 Offline';
+      setTimeout(connectWebSocket, 2000);
+    };
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        switch (msg.type) {
+          case 'status':           updateStatus(msg.data); break;
+          case 'framebuffer':      renderFramebuffer(msg.w, msg.h, msg.data); break;
+          case 'button':           btnCount.textContent = msg.data; break;
+          case 'toast':            toast(msg.message, msg.level); break;
+          case 'emotion':
+            if (msg.data) faceSelect.value = msg.data;
+            break;
+          case 'emotions_list':
+            if (Array.isArray(msg.data) && msg.data.length) {
+              const prev = faceSelect.value;
+              faceSelect.innerHTML = msg.data.map(e => `<option value="${escapeHtml(e)}">${escapeHtml(e)}</option>`).join('');
+              if (msg.data.includes(prev)) faceSelect.value = prev;
+            }
+            break;
+          case 'mode':
+            clockModeOn = (msg.data === 'clock');
+            updateClockButton();
+            break;
+          case 'led':
+            blueLedOn = Boolean(msg.data);
+            updateBlueLedButton();
+            break;
+          case 'quotes_list':
+            document.getElementById('customQuotes').value = msg.data.join('\n');
+            break;
+          case 'history':
+            currentHistory = msg.data;
+            renderHistory();
+            break;
+          case 'favorites':
+            currentFavorites = msg.data;
+            renderHistory();
+            renderFavorites();
+            break;
+          case 'telemetry_graph':
+            updateChart(msg.data);
+            break;
+        }
+      } catch (e) { console.warn('Bad message', ev.data); }
+    };
+  }
+
+  function updateStatus(st) {
+    espDot.className = 'status-dot' + (st.connected ? ' connected' : '');
+    espText.textContent = st.connected ? 'ESP32 Connected' : 'ESP32 Offline';
+    wifiDot.className = 'status-dot' + (st.wifi_connected ? ' wifi' : '');
+    wifiText.textContent = st.wifi_connected ? 'Wi-Fi Online' : 'Wi-Fi Offline';
+
+    document.getElementById('statSsid').textContent = st.ssid || '—';
+    document.getElementById('statIp').textContent   = st.ip || '—';
+    document.getElementById('statRssi').textContent = (st.rssi || 0) + ' dBm';
+    document.getElementById('statConn').textContent = st.connected ? 'Online' : 'Offline';
+    document.getElementById('statConn').className   = 'value ' + (st.connected ? 'green' : 'red');
+    document.getElementById('statVolt').textContent = (st.voltage || 0).toFixed(2) + ' V';
+    document.getElementById('statCurr').textContent = (st.current || 0).toFixed(1) + ' mA';
+    document.getElementById('statUptime').textContent = (st.uptime || 0) + ' s';
+    if (st.emotion) faceSelect.value = st.emotion;
+    if (st.mode) {
+      clockModeOn = (st.mode === 'clock');
+      updateClockButton();
+    }
+    if (typeof st.led === 'boolean') {
+      blueLedOn = st.led;
+      updateBlueLedButton();
+    }
+  }
+
+  renderFramebuffer(128, 64, '00'.repeat(1024));
+  connectWebSocket();
+</script>
+</body>
+</html>
